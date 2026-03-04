@@ -11,7 +11,9 @@ from dataclasses import dataclass
 
 from core.pose_extractor import ShotSequence
 
-
+def normalize(series):
+    series = np.array(series)
+    return (series - np.mean(series)) / (np.std(series) + 1e-6)
 # ── Config: Joint Weights ──────────────────────────────────────────────────────
 
 JOINT_WEIGHTS: Dict[str, float] = {
@@ -96,16 +98,55 @@ def _normalize_score(dtw_dist: float, scale: float = 200.0) -> float:
 
 def detect_shot_phases(seq: ShotSequence) -> Dict[str, Tuple[int, int]]:
     """
-    Simply divide the sequence into four equal phases.
-    An advanced version could detect the jump point from the knee angle curve.
+    Detect shot phases using biomechanical signals.
+
+    Loading        → knee angle minimum
+    Rising         → knee extension
+    Release        → elbow angle maximum
+    Follow-through → after release
     """
+
+    knee = np.array(seq.angle_series("right_knee"))
+    elbow = np.array(seq.angle_series("right_elbow"))
+
     n = len(seq.frames)
-    q = n // 4
+
+    # ── Smooth signals (reduce MediaPipe noise) ──
+    def smooth(x, k=5):
+        return np.convolve(x, np.ones(k)/k, mode="same")
+
+    knee = smooth(knee)
+    elbow = smooth(elbow)
+
+    # ── 1. Knee minimum (loading end) ──
+    knee_idx = int(np.argmin(knee))
+
+    # 限制 knee 不要太靠后
+    knee_idx = min(knee_idx, int(n * 0.6))
+
+    # ── 2. Elbow maximum (release) ──
+    # release 应该发生在 knee 之后
+    elbow_search = elbow[knee_idx:]
+    release_idx = knee_idx + int(np.argmax(elbow_search))
+
+    # 限制 release 不要太靠后
+    release_idx = min(release_idx, int(n * 0.9))
+
+    # ── 3. Rising midpoint ──
+    rising_idx = (knee_idx + release_idx) // 2
+
+    # 防止 phase 太短
+    if knee_idx < 5:
+        knee_idx = 5
+
+    if release_idx - knee_idx < 5:
+        release_idx = knee_idx + 5
+
     return {
-        "Loading": (0, q),
-        "Rising": (q, 2 * q),
-        "Release": (2 * q, 3 * q),
-        "Follow-through": (3 * q, n),
+        "Loading": (0, knee_idx),
+        "Rising": (knee_idx, rising_idx),
+        "Release": (rising_idx, release_idx),
+        "Follow-through": (release_idx, n),
     }
 
 
@@ -130,6 +171,7 @@ def find_most_inconsistent_phase(
             worst_dist = dist
             worst_phase = phase_name
 
+            worst_dist = dist
     return worst_phase
 
 
@@ -154,8 +196,8 @@ class ConsistencyScorer:
         active_joints = [j for j, w in self.weights.items() if w > 0]
 
         for joint in active_joints:
-            ref_series = ref.angle_series(joint)
-            user_series = user.angle_series(joint)
+            ref_series = normalize(ref.angle_series(joint))
+            user_series = normalize(user.angle_series(joint))
             dist = _dtw_distance(ref_series, user_series)
             score = _normalize_score(dist, self.dtw_scale)
             joint_scores.append(JointScore(
