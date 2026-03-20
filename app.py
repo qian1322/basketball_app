@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from core.pose_extractor import PoseExtractor, ShotSequence
 from core.consistency_scorer import ConsistencyScorer
+from core.consistency_scorer import detect_shot_phases
 from utils.visualizer import (
     plot_angle_curves,
     plot_radar,
@@ -74,6 +75,24 @@ def load_extractor():
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+def export_phase_video(seq: ShotSequence, start: int, end: int, out_path: str):
+    if len(seq.frames) == 0:
+        return None
+
+    h, w, _ = seq.frames[0].image.shape
+    fps = seq.fps if hasattr(seq, "fps") else 30
+
+    fourcc = cv2.VideoWriter_fourcc(*"avc1")  # 更兼容
+    writer = cv2.VideoWriter(out_path, fourcc, fps, (w, h))
+
+    for i in range(start, end):
+        frame = seq.frames[i].image
+        if frame is not None:
+            writer.write(frame)
+
+    writer.release()
+    return out_path
+
 def save_upload(uploaded_file) -> str:
     suffix = os.path.splitext(uploaded_file.name)[-1]
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
@@ -258,73 +277,78 @@ if not st.session_state.videos_processed:
 ref_seq  = st.session_state.ref_seq
 user_seq = st.session_state.user_seq
 
+# ✅ FIX: 重新加回 auto trim（必须有）
 
-# ── Trim section ──────────────────────────────────────────────────────────────
-# This section re-runs freely on every slider drag — it's fast (no ML work).
+# ── Auto Trim section ─────────────────────────────────────────────────────────
+def auto_trim_sequence(seq: ShotSequence) -> ShotSequence:
+    phases = detect_shot_phases(seq)
+    start = phases["Loading"][0]
+    end   = phases["Follow-through"][1]
+
+    trimmed = ShotSequence(fps=seq.fps)
+    trimmed.frames = seq.frames[start:end]
+    return trimmed
+# ✅ FIX: 重新加回 auto trim（必须有）
+ref_seq_trimmed  = auto_trim_sequence(ref_seq)
+user_seq_trimmed = auto_trim_sequence(user_seq)
+# ── Auto Trim ─────────────────────────────────────────────
+
 st.markdown("---")
-st.header("✂️ Trim to Shooting Action")
-st.markdown(
-    "Drag the sliders to isolate **only the shooting motion** — from the start of the dip "
-    "to the end of follow-through. The frame preview updates live as you drag."
-)
+st.subheader("📌 Shooting Phases (Key Frames)")
 
-def show_trim_ui(seq: ShotSequence, label: str, slider_key: str):
-    """Render slider + live start/end frame previews. Returns (start_pct, end_pct)."""
-    total = len(seq.frames)
-    st.subheader(label)
+phases = detect_shot_phases(user_seq)
 
-    trim_range = st.slider(
-        f"Keep frames (%) — {label}",
-        min_value=0, max_value=100,
-        value=(0, 100), step=1,
-        key=slider_key,
-        help=f"Total frames detected: {total}",
-    )
+PHASE_ORDER = ["Loading", "Rising", "Release", "Follow-through"]
 
-    start_idx = max(0,         int(trim_range[0] / 100 * total))
-    end_idx   = min(total - 1, int(trim_range[1] / 100 * total) - 1)
-    kept      = max(0, end_idx - start_idx + 1)
+cols = st.columns(4)
 
-    st.caption(f"Frame **{start_idx}** → **{end_idx}** of {total}  |  **{kept} frames selected**")
+for col, name in zip(cols, PHASE_ORDER):
+    start, end = phases[name]
 
-    prev_l, prev_r = st.columns(2)
-    with prev_l:
-        st.markdown("**▶ Start frame**")
-        sf = seq.frames[start_idx]
-        if sf.image is not None:
-            st.image(frame_to_jpeg_bytes(sf.image),
-                     caption=f"Frame {start_idx}", use_container_width=True)
-        else:
-            st.info("No skeleton frame available")
-    with prev_r:
-        st.markdown("**⏹ End frame**")
-        ef = seq.frames[end_idx]
-        if ef.image is not None:
-            st.image(frame_to_jpeg_bytes(ef.image),
-                     caption=f"Frame {end_idx}", use_container_width=True)
-        else:
-            st.info("No skeleton frame available")
+    with col:
+        st.caption(name)
 
-    return trim_range
+        frame = user_seq.frames[start].image
 
-trim_col1, trim_col2 = st.columns(2)
-with trim_col1:
-    ref_trim  = show_trim_ui(ref_seq,  "Reference Video", "ref_trim")
-with trim_col2:
-    user_trim = show_trim_ui(user_seq, "Your Video",      "user_trim")
+        if frame is not None:
+            st.image(
+                frame_to_jpeg_bytes(frame),
+                use_container_width=True  # ✅ 自动适应列宽
+            )
 
-ref_seq_trimmed  = trim_sequence(ref_seq,  *ref_trim)
-user_seq_trimmed = trim_sequence(user_seq, *user_trim)
+# ── Phase Video ───────────────────────────────────
 
+st.markdown("---")
+st.subheader("🎬 Shooting Phases (Auto Clips)")
+
+phases = detect_shot_phases(user_seq)
+
+PHASE_ORDER = ["Loading", "Rising", "Release", "Follow-through"]
+
+cols = st.columns(4)
+
+for col, name in zip(cols, PHASE_ORDER):
+    start, end = phases[name]
+
+    if end - start < 5:
+        continue
+
+    with col:
+        st.caption(name)
+
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
+        out_path = tmp.name
+        tmp.close()
+
+        video_path = export_phase_video(user_seq, start, end, out_path)
+
+        if video_path and os.path.exists(video_path):
+            st.video(video_path)
+
+# ── Safe Check ────────────────────────────────────
 if len(ref_seq_trimmed.frames) < 5 or len(user_seq_trimmed.frames) < 5:
-    st.warning("⚠️ Selection is too short (< 5 frames). Please widen the slider range.")
+    st.warning("⚠️ Auto-trim result too short. Try a different video.")
     st.stop()
-
-st.success(
-    f"✅ Reference: **{len(ref_seq_trimmed.frames)} frames** selected  |  "
-    f"Your shot: **{len(user_seq_trimmed.frames)} frames** selected"
-)
-
 
 # ── Run Analysis button ───────────────────────────────────────────────────────
 st.markdown("---")

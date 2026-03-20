@@ -200,7 +200,7 @@ def export_skeleton_frames(
     h = max(ref_frames[0].shape[0], user_frames[0].shape[0])
     w = ref_frames[0].shape[1] + user_frames[0].shape[1] + 10
 
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    fourcc = cv2.VideoWriter_fourcc(*"avc1")
     out    = cv2.VideoWriter(output_path, fourcc, 15, (w, h))
 
     n = min(len(ref_frames), len(user_frames))
