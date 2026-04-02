@@ -1,0 +1,515 @@
+{% extends 'shot_analyzer/base.html' %}
+{% block title %}Compare Shots{% endblock %}
+
+{% block content %}
+<h1 class="mb-1">Compare Shots</h1>
+<p class="text-muted mb-4">Choose a player reference or upload your own, then upload your shot. Shot boundaries are detected automatically.</p>
+
+<!-- ── Step 1 ────────────────────────────────────────────────────────── -->
+<div id="step1">
+  <div class="card mb-3">
+    <div class="card-header"><h6 class="mb-0">Step 1a — Choose Reference</h6></div>
+    <div class="card-body">
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <button class="btn btn-sm btn-primary"          id="tabTemplates" onclick="switchTab('templates')">⭐ Player Templates</button>
+        <button class="btn btn-sm btn-outline-secondary" id="tabCustom"    onclick="switchTab('custom')">📁 Upload Custom Reference</button>
+      </div>
+
+      <div id="panelTemplates">
+        {% if player_templates %}
+        <div class="row g-3">
+          {% for t in player_templates %}
+          <div class="col-6 col-md-4 col-lg-3">
+            <div class="player-card card h-100 {% if forloop.first %}selected{% endif %}"
+                 data-id="{{ t.id }}" data-name="{{ t.name }}" onclick="selectTemplate(this)">
+              {% if t.photo %}
+              <img src="{{ t.photo.url }}" class="card-img-top" style="height:160px;object-fit:cover;object-position:top;">
+              {% else %}
+              <div class="d-flex align-items-center justify-content-center" style="height:160px;background:#16213E;font-size:4rem;">🏀</div>
+              {% endif %}
+              <div class="card-body text-center py-2">
+                <div class="fw-bold">{{ t.name }}</div>
+                <div class="text-muted small">{{ t.team }}</div>
+                {% if t.style_notes %}
+                <div class="mt-1 text-muted" style="font-size:.75rem;line-height:1.3;">{{ t.style_notes|truncatewords:15 }}</div>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="alert alert-warning">No player templates loaded. Run <code>python manage.py load_player_templates</code>.</div>
+        {% endif %}
+        <input type="hidden" id="selectedTemplateId" value="{% if player_templates %}{{ player_templates.0.id }}{% endif %}">
+      </div>
+
+      <div id="panelCustom" class="d-none">
+        <label class="form-label">Reference Video <span class="text-muted">(pro / standard form)</span></label>
+        <input type="file" id="refFileInput" class="form-control" accept="video/*" onchange="checkFilesReady()">
+      </div>
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-header"><h6 class="mb-0">Step 1b — Upload Your Shot</h6></div>
+    <div class="card-body">
+      <input type="file" id="userFileInput" class="form-control" accept="video/*" onchange="checkFilesReady()">
+    </div>
+  </div>
+
+  <div class="d-flex align-items-center gap-3">
+    <button id="uploadBtn" class="btn btn-primary" onclick="uploadAndPreview()" disabled>
+      Detect Shot →
+    </button>
+    <span class="text-muted small">Runs auto-detection (~15–30 sec)</span>
+  </div>
+  <div id="uploadError" class="alert alert-danger mt-3 d-none"></div>
+</div>
+
+
+<!-- ── Step 2 ────────────────────────────────────────────────────────── -->
+<div id="step2" class="d-none">
+
+  <div class="d-flex align-items-center justify-content-between mb-3 mt-4">
+    <h5 class="mb-0">Step 2 — Review Detection &amp; Settings</h5>
+    <button class="btn btn-outline-secondary btn-sm" onclick="resetToStep1()">← Re-upload</button>
+  </div>
+
+  <form id="analyzeForm" method="post" action="{% url 'compare' %}">
+    {% csrf_token %}
+    <input type="hidden" name="template_id" id="formTemplateId" value="">
+
+    <!-- Preview panels -->
+    <div class="row g-4 mb-4">
+      <div class="col-lg-6" id="refPreviewPanel"></div>
+      <div class="col-lg-6">
+        <div class="card">
+          <div class="card-header">
+            <h6 class="mb-0">Your Shot — <span id="userFileName" class="text-muted"></span></h6>
+          </div>
+          <div class="card-body">
+            <div id="userSegInfo" class="mb-2"></div>
+            <div class="seg-strip-wrapper">
+              <div class="seg-strip" id="userStrip"></div>
+              <div class="seg-overlay" id="userOverlay"></div>
+            </div>
+            <div class="seg-timeline" id="userTimeline"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings -->
+    <div class="row g-4 mb-4">
+      <div class="col-lg-4">
+        <div class="card">
+          <div class="card-header"><h6 class="mb-0">⚙️ DTW Sensitivity</h6></div>
+          <div class="card-body">
+            <label class="form-label small">Scale: <span id="dtwVal">10</span></label>
+            <input type="range" name="dtw_scale" class="form-range" min="2" max="50" step="1" value="10"
+                   oninput="document.getElementById('dtwVal').textContent = this.value">
+            <div class="form-text">Lower = stricter. Higher = more lenient.</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-8">
+        <div class="card">
+          <div class="card-header"><h6 class="mb-0">🦴 Joint Weights</h6></div>
+          <div class="card-body">
+            <div class="row g-2">
+              {% for joint, label in joint_labels.items %}
+              <div class="col-6 col-md-3">
+                <label class="form-label small mb-1">{{ label }}</label>
+                <div class="d-flex align-items-center gap-2">
+                  <input type="range" name="weight_{{ joint }}" class="form-range flex-grow-1"
+                         min="0" max="100" step="1"
+                         value="{% if joint == 'right_elbow' %}25{% elif joint == 'right_shoulder' %}20{% elif joint == 'right_knee' %}20{% elif joint == 'right_hip' %}15{% elif joint == 'left_elbow' %}10{% elif joint == 'left_shoulder' %}5{% elif joint == 'left_knee' %}5{% else %}0{% endif %}"
+                         oninput="this.nextElementSibling.textContent = this.value">
+                  <span class="text-warning small" style="min-width:24px;">
+                    {% if joint == 'right_elbow' %}25{% elif joint == 'right_shoulder' %}20{% elif joint == 'right_knee' %}20{% elif joint == 'right_hip' %}15{% elif joint == 'left_elbow' %}10{% elif joint == 'left_shoulder' %}5{% elif joint == 'left_knee' %}5{% else %}0{% endif %}
+                  </span>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <button type="submit" class="btn btn-primary btn-lg px-5" id="runBtn">🚀 Run Analysis</button>
+    <span class="text-muted ms-3 small">MediaPipe processing takes ~30–60 seconds</span>
+  </form>
+</div>
+
+<style>
+  /* Player card */
+  .player-card { cursor:pointer; transition:border-color .15s,box-shadow .15s; border:2px solid #333; }
+  .player-card:hover  { border-color:#888; }
+  .player-card.selected { border-color:#F0A500; box-shadow:0 0 0 2px rgba(240,165,0,.3); }
+
+  /* Segment strip */
+  .seg-strip-wrapper {
+    position: relative;
+    width: 100%;
+    height: 90px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0d0d1a;
+  }
+  .seg-strip {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    gap: 2px;
+  }
+  .seg-strip img {
+    flex: 1;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    filter: brightness(0.45);   /* dim by default */
+    transition: filter .2s;
+  }
+  .seg-strip img.in-segment {
+    filter: brightness(1);      /* bright = inside detected shot */
+  }
+  /* Overlay: left/right dim bars + bright window border */
+  .seg-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .seg-overlay .seg-window {
+    position: absolute;
+    top: 0; bottom: 0;
+    border: 2px solid #F0A500;
+    border-radius: 3px;
+    box-shadow: 0 0 10px rgba(240,165,0,.5);
+  }
+  /* Phase divider lines inside the overlay */
+  .phase-divider {
+    position: absolute;
+    top: 0; bottom: 0;
+    width: 0;
+    border-left: 2px dashed;
+    opacity: 0.9;
+  }
+  .phase-label {
+    position: absolute;
+    left: 4px;
+    font-size: .58rem;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    text-shadow: 0 1px 4px rgba(0,0,0,.9);
+    background: rgba(0,0,0,.45);
+    padding: 1px 3px;
+    border-radius: 2px;
+  }
+  /* Loading label at seg start */
+  .phase-label-float {
+    position: absolute;
+    font-size: .58rem;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    text-shadow: 0 1px 4px rgba(0,0,0,.9);
+    background: rgba(0,0,0,.45);
+    padding: 1px 3px;
+    border-radius: 2px;
+    transform: translateX(4px);
+  }
+  /* Phase stat row below strip */
+  .seg-timeline {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .phase-stat {
+    padding: 4px 6px;
+    border-radius: 4px;
+    background: #16213E;
+    display: flex;
+    flex-direction: column;
+    font-size: .68rem;
+    gap: 1px;
+  }
+</style>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  const state = {
+    mode: 'templates',
+    user: { frames:[], total:0, segStart:0, segEnd:100, confidence:0, phases:{} },
+    ref:  { frames:[], total:0, segStart:0, segEnd:100, confidence:0, phases:{} },
+  };
+
+  // ── Tab switching ─────────────────────────────────────────────────────────
+  function switchTab(tab) {
+    state.mode = tab;
+    document.getElementById('panelTemplates').classList.toggle('d-none', tab !== 'templates');
+    document.getElementById('panelCustom').classList.toggle('d-none',    tab !== 'custom');
+    document.getElementById('tabTemplates').className = 'btn btn-sm ' + (tab === 'templates' ? 'btn-primary' : 'btn-outline-secondary');
+    document.getElementById('tabCustom').className    = 'btn btn-sm ' + (tab === 'custom'    ? 'btn-primary' : 'btn-outline-secondary');
+    checkFilesReady();
+  }
+
+  function selectTemplate(card) {
+    document.querySelectorAll('.player-card').forEach(c => c.classList.remove('selected'));
+    card.classList.add('selected');
+    document.getElementById('selectedTemplateId').value = card.dataset.id;
+  }
+
+  function checkFilesReady() {
+    const userOk = document.getElementById('userFileInput').files.length > 0;
+    const refOk  = state.mode === 'templates' || document.getElementById('refFileInput').files.length > 0;
+    document.getElementById('uploadBtn').disabled = !(userOk && refOk);
+  }
+
+  // ── Upload & detect ───────────────────────────────────────────────────────
+  async function uploadAndPreview() {
+    const btn    = document.getElementById('uploadBtn');
+    const errBox = document.getElementById('uploadError');
+    errBox.classList.add('d-none');
+    btn.disabled    = true;
+    btn.textContent = 'Detecting...';
+    document.getElementById('loadingOverlay').classList.add('active');
+
+    const fd = new FormData();
+    fd.append('user_video', document.getElementById('userFileInput').files[0]);
+    fd.append('csrfmiddlewaretoken', '{{ csrf_token }}');
+    if (state.mode === 'templates') {
+      fd.append('template_id', document.getElementById('selectedTemplateId').value);
+    } else {
+      fd.append('ref_video', document.getElementById('refFileInput').files[0]);
+    }
+
+    try {
+      const res  = await fetch("{% url 'compare_preview' %}", { method:'POST', body:fd });
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || 'Server error');
+
+      // Store user segment data
+      state.user = {
+        frames:     data.user_frames,
+        total:      data.user_total,
+        segStart:   data.user_seg_start,
+        segEnd:     data.user_seg_end,
+        confidence: data.user_confidence,
+        phases:     data.user_phases || {},
+      };
+
+      // User shot panel
+      document.getElementById('userFileName').textContent = data.user_name;
+      renderSegmentStrip('user', state.user);
+
+      // Reference panel
+      const refPanel = document.getElementById('refPreviewPanel');
+      if (state.mode === 'templates') {
+        const card = document.querySelector('.player-card.selected');
+        refPanel.innerHTML = `
+          <div class="card h-100">
+            <div class="card-header"><h6 class="mb-0">Reference — ${card.dataset.name}</h6></div>
+            <div class="card-body d-flex flex-column align-items-center justify-content-center text-center py-4">
+              <div style="font-size:4rem;">🏀</div>
+              <div class="fw-bold fs-5 mt-2">${card.dataset.name}</div>
+              <div class="text-muted small mt-1">Pre-loaded shooting template</div>
+              <div class="alert mt-3 p-2 w-100" style="background:#16213E;font-size:.8rem;color:#aaa;">
+                ✅ Full shooting motion already isolated — no trimming needed.
+              </div>
+            </div>
+          </div>`;
+        document.getElementById('formTemplateId').value = card.dataset.id;
+      } else {
+        state.ref = {
+          frames:     data.ref_frames,
+          total:      data.ref_total,
+          segStart:   data.ref_seg_start,
+          segEnd:     data.ref_seg_end,
+          confidence: data.ref_confidence,
+          phases:     data.ref_phases || {},
+        };
+        refPanel.innerHTML = `
+          <div class="card h-100">
+            <div class="card-header">
+              <h6 class="mb-0">Reference — <span class="text-muted">${data.ref_name}</span></h6>
+            </div>
+            <div class="card-body">
+              <div id="refSegInfo" class="mb-2"></div>
+              <div class="seg-strip-wrapper">
+                <div class="seg-strip" id="refStrip"></div>
+                <div class="seg-overlay" id="refOverlay"></div>
+              </div>
+              <div class="seg-timeline" id="refTimeline"></div>
+            </div>
+          </div>`;
+        document.getElementById('formTemplateId').value = '';
+        renderSegmentStrip('ref', state.ref);
+      }
+
+      document.getElementById('step1').classList.add('d-none');
+      document.getElementById('step2').classList.remove('d-none');
+
+    } catch (err) {
+      errBox.textContent = 'Error: ' + err.message;
+      errBox.classList.remove('d-none');
+      btn.disabled    = false;
+      btn.textContent = 'Detect Shot →';
+    } finally {
+      document.getElementById('loadingOverlay').classList.remove('active');
+    }
+  }
+
+  // ── Segment strip renderer ────────────────────────────────────────────────
+  const PHASE_COLORS = {
+    'Loading':        '#4A90D9',   // blue
+    'Rising':         '#F39C12',   // orange
+    'Release':        '#2ECC71',   // green
+    'Follow-through': '#9B59B6',   // purple
+  };
+
+  function renderSegmentStrip(side, segData) {
+    const { frames, total, segStart, segEnd, confidence, phases } = segData;
+    const stripEl    = document.getElementById(side + 'Strip');
+    const overlayEl  = document.getElementById(side + 'Overlay');
+    const timelineEl = document.getElementById(side + 'Timeline');
+    const infoEl     = document.getElementById(side + 'SegInfo');
+    const n          = frames.length;
+    const phaseNames = Object.keys(phases);
+    const hasPhases  = phaseNames.length === 4;
+
+    // Confidence badge
+    const confColor = confidence >= 70 ? '#2ECC71' : confidence >= 40 ? '#F39C12' : '#E74C3C';
+    const confLabel = confidence >= 70 ? 'High'    : confidence >= 40 ? 'Medium'  : 'Low';
+
+    if (infoEl) {
+      const phaseBadges = hasPhases
+        ? phaseNames.map(p =>
+            `<span class="badge" style="background:${PHASE_COLORS[p]};color:#000;">${p}</span>`
+          ).join(' ')
+        : '<span class="text-muted small">Phase boundaries not detected</span>';
+      infoEl.innerHTML = `
+        <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+          <span class="badge" style="background:${confColor};color:#000;">${confLabel} confidence (${confidence}%)</span>
+          <span class="text-muted small">
+            Shot: <strong class="text-warning">${segStart.toFixed(0)}%</strong>
+            → <strong class="text-warning">${segEnd.toFixed(0)}%</strong>
+            &nbsp;(${Math.round((segEnd - segStart) / 100 * total)} frames)
+          </span>
+        </div>
+        <div class="d-flex align-items-center gap-1 flex-wrap">${phaseBadges}</div>`;
+    }
+
+    // Build thumbnail strip — colour-tint each image by its phase
+    stripEl.innerHTML = '';
+    frames.forEach((b64, i) => {
+      const pct   = (i / (n - 1)) * 100;
+      const inSeg = pct >= segStart && pct <= segEnd;
+      const img   = document.createElement('img');
+      img.src     = b64 ? 'data:image/jpeg;base64,' + b64 : '';
+      img.title   = `${Math.round(pct)}%`;
+      if (inSeg) img.classList.add('in-segment');
+
+      // Add phase-colour left border on the first thumb inside each phase
+      if (hasPhases && inSeg) {
+        const phase = getPhaseAtPct(pct, phases);
+        if (phase) img.style.borderLeft = `3px solid ${PHASE_COLORS[phase]}`;
+      }
+      stripEl.appendChild(img);
+    });
+
+    // Overlay: shot window border + phase divider lines
+    const widthPct = segEnd - segStart;
+    let dividerHtml = `<div class="seg-window" style="left:${segStart}%;width:${widthPct}%;"></div>`;
+
+    if (hasPhases) {
+      // Draw vertical dividers at each phase boundary.
+      // Labels alternate top/bottom to avoid overlap when phases are narrow.
+      const order = ['Loading', 'Rising', 'Release', 'Follow-through'];
+      const phasePcts = order.map(p => phases[p]);
+
+      order.forEach((p, idx) => {
+        const pct = phasePcts[idx];
+        if (pct == null) return;
+        const nextPct = phasePcts[idx + 1] ?? segEnd;
+        const widthAvail = nextPct - pct;   // % width of this phase
+        const top = idx % 2 === 0 ? '4px' : 'auto';
+        const bottom = idx % 2 === 1 ? '4px' : 'auto';
+
+        if (idx === 0) {
+          // Loading: just a label at seg start, no left divider line
+          dividerHtml += `
+            <div class="phase-label-float" style="left:${pct}%;top:${top};bottom:${bottom};color:${PHASE_COLORS[p]};">
+              ${p}
+            </div>`;
+        } else {
+          // Rising / Release / Follow-through: divider line + label
+          dividerHtml += `
+            <div class="phase-divider" style="left:${pct}%;border-color:${PHASE_COLORS[p]};">
+              <div class="phase-label" style="top:${top};bottom:${bottom};color:${PHASE_COLORS[p]};">${p}</div>
+            </div>`;
+        }
+      });
+    }
+    overlayEl.innerHTML = dividerHtml;
+
+    // Timeline: one entry per phase showing name + frame count
+    timelineEl.innerHTML = '';
+    if (hasPhases) {
+      const order = ['Loading', 'Rising', 'Release', 'Follow-through'];
+      order.forEach((p, idx) => {
+        const startPct = phases[p];
+        const endPct   = phases[order[idx + 1]] ?? segEnd;
+        const frames   = Math.round((endPct - startPct) / 100 * total);
+        const div = document.createElement('div');
+        div.className = 'phase-stat';
+        div.style.borderTop = `2px solid ${PHASE_COLORS[p]}`;
+        div.innerHTML = `
+          <span style="color:${PHASE_COLORS[p]};font-weight:700;">${p}</span>
+          <span class="text-muted">${frames} frames (${startPct.toFixed(0)}%→${endPct.toFixed(0)}%)</span>`;
+        timelineEl.appendChild(div);
+      });
+    } else {
+      [0, 25, 50, 75, 100].forEach(pct => {
+        const span = document.createElement('span');
+        if (pct >= segStart && pct <= segEnd) span.className = 'seg-tick-selected';
+        span.textContent = pct + '%';
+        timelineEl.appendChild(span);
+      });
+    }
+  }
+
+  function getPhaseAtPct(pct, phases) {
+    const order = ['Loading', 'Rising', 'Release', 'Follow-through'];
+    const boundaries = order.map(p => phases[p]).filter(v => v != null);
+    for (let i = order.length - 1; i >= 0; i--) {
+      if (phases[order[i]] != null && pct >= phases[order[i]]) return order[i];
+    }
+    return null;
+  }
+
+  // ── Re-upload ─────────────────────────────────────────────────────────────
+  function resetToStep1() {
+    document.getElementById('step2').classList.add('d-none');
+    document.getElementById('step1').classList.remove('d-none');
+    document.getElementById('uploadBtn').textContent = 'Detect Shot →';
+    document.getElementById('uploadBtn').disabled = true;
+    document.getElementById('userFileInput').value = '';
+    const ri = document.getElementById('refFileInput');
+    if (ri) ri.value = '';
+    checkFilesReady();
+  }
+
+  // ── Submit ────────────────────────────────────────────────────────────────
+  document.getElementById('analyzeForm').addEventListener('submit', function () {
+    document.getElementById('loadingOverlay').classList.add('active');
+    document.getElementById('runBtn').disabled = true;
+  });
+</script>
+{% endblock %}
