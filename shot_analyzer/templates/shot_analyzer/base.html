@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Basketball Shot Analyzer{% endblock %}</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body {
+      background-color: #0F0F1A; color: #FFFFFF; min-height: 100vh;
+      --bs-body-bg: #0F0F1A; --bs-body-color: #FFFFFF; --bs-body-color-rgb: 255,255,255;
+      --bs-border-color: #333; --bs-secondary-color: #888;
+    }
+    .navbar { background-color: #1A1A2E !important; border-bottom: 1px solid #333; }
+    .navbar-brand { color: #F0A500 !important; font-weight: 700; font-size: 1.2rem; }
+    .nav-link { color: #AAAAAA !important; }
+    .nav-link:hover, .nav-link.active { color: #F0A500 !important; }
+    .navbar-toggler { border-color: #555; }
+    .navbar-toggler-icon {
+      background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3e%3cpath stroke='rgba%28255%2c255%2c255%2c0.75%29' stroke-linecap='round' stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/%3e%3c/svg%3e");
+    }
+    .card { background-color: #1A1A2E; border: 1px solid #333; border-radius: 10px; }
+    .card-header { background-color: #16213E; border-bottom: 1px solid #333; }
+    .card-footer { background-color: #16213E; border-top: 1px solid #333; }
+    h1, h2, h3, h4 { color: #F0A500; }
+    .btn-primary { background-color: #F0A500; border-color: #F0A500; color: #000; font-weight: 600; }
+    .btn-primary:hover { background-color: #d4920a; border-color: #d4920a; color: #000; }
+    .btn-primary:disabled { background-color: #7a6000; border-color: #7a6000; color: #555; }
+    .btn-outline-secondary { color: #AAAAAA; border-color: #555; }
+    .btn-outline-secondary:hover { background-color: #333; color: #FFF; border-color: #777; }
+    .btn-outline-primary { color: #F0A500; border-color: #F0A500; }
+    .btn-outline-primary:hover { background-color: #F0A500; border-color: #F0A500; color: #000; }
+    .btn-outline-primary:disabled { color: #7a6000; border-color: #7a6000; }
+    .btn-danger { background-color: #E74C3C; border-color: #E74C3C; }
+    .btn-link { color: #F0A500; }
+    .btn-link:hover { color: #d4920a; }
+    .form-control, .form-select {
+      background-color: #16213E; border-color: #444; color: #FFF;
+    }
+    .form-control:focus, .form-select:focus {
+      background-color: #16213E; border-color: #F0A500; color: #FFF;
+      box-shadow: 0 0 0 0.2rem rgba(240,165,0,0.25);
+    }
+    .form-control::placeholder { color: #666; }
+    .form-control:disabled, .form-select:disabled { background-color: #0d0d1a; color: #666; }
+    .form-check-input { background-color: #16213E; border-color: #555; }
+    .form-check-input:checked { background-color: #F0A500; border-color: #F0A500; }
+    .form-check-label { color: #CCC; }
+    .form-label { color: #CCCCCC; }
+    .form-text { color: #888; }
+    .input-group-text { background-color: #16213E; border-color: #444; color: #CCC; }
+    .table { color: #EEE; }
+    .table-dark { --bs-table-bg: #16213E; --bs-table-border-color: #333; }
+    .table th { color: #F0A500; border-color: #333 !important; }
+    .table td { border-color: #2a2a3e !important; }
+    .table-hover tbody tr:hover { background-color: #1e2a45 !important; color: #FFF; }
+    .badge { font-size: 0.8rem; }
+    .badge-made { background-color: #2ECC71 !important; color: #000; }
+    .badge-missed { background-color: #E74C3C !important; color: #FFF; }
+    .badge-a { background-color: #2ECC71 !important; color: #000; }
+    .badge-b { background-color: #4A90D9 !important; color: #FFF; }
+    .badge-c { background-color: #F39C12 !important; color: #000; }
+    .badge-d { background-color: #E74C3C !important; color: #FFF; }
+    .score-color-a { color: #2ECC71; }
+    .score-color-b { color: #4A90D9; }
+    .score-color-c { color: #F39C12; }
+    .score-color-d { color: #E74C3C; }
+    .stat-box {
+      background-color: #16213E; border: 1px solid #333;
+      border-radius: 8px; padding: 1rem; text-align: center;
+    }
+    .stat-box .stat-value { font-size: 2rem; font-weight: 700; }
+    .stat-box .stat-label { color: #888; font-size: 0.85rem; }
+    .loading-overlay {
+      display: none; position: fixed; top: 0; left: 0;
+      width: 100%; height: 100%; background: rgba(0,0,0,0.85);
+      z-index: 9999; flex-direction: column;
+      justify-content: center; align-items: center;
+    }
+    .loading-overlay.active { display: flex; }
+    .loading-spinner { width: 3.5rem; height: 3.5rem; border: 4px solid #333; border-top-color: #F0A500; border-radius: 50%; animation: spin 0.9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .alert { color: inherit; }
+    .alert-error   { background-color: #3a1a1a; border-color: #E74C3C; color: #ffaaaa; }
+    .alert-danger  { background-color: #3a1a1a; border-color: #E74C3C; color: #ffaaaa; }
+    .alert-success { background-color: #1a3a1a; border-color: #2ECC71; color: #aaffaa; }
+    .alert-warning { background-color: #3a2a00; border-color: #F0A500; color: #ffe08a; }
+    .alert-info    { background-color: #0d2a3a; border-color: #4A90D9; color: #90c8f8; }
+    .section-divider { border-color: #333; margin: 2rem 0; }
+    .text-muted { color: #888 !important; }
+    input[type=range] { accent-color: #F0A500; }
+    .invalid-feedback { color: #ff8080; }
+    .modal-content { background-color: #1A1A2E; color: #FFF; border-color: #333; }
+    .modal-header { background-color: #16213E; border-bottom-color: #333; }
+    .modal-footer { background-color: #16213E; border-top-color: #333; }
+    .dropdown-menu { background-color: #1A1A2E; border-color: #333; }
+    .dropdown-item { color: #CCC; }
+    .dropdown-item:hover { background-color: #16213E; color: #FFF; }
+    .list-group-item { background-color: #1A1A2E; border-color: #333; color: #EEE; }
+    hr { border-color: #333; opacity: 1; }
+  </style>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-lg">
+  <div class="container-fluid px-4">
+    <a class="navbar-brand" href="{% url 'home' %}">Shot Analyzer</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navMenu">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="navMenu">
+      {% if user.is_authenticated %}
+      <ul class="navbar-nav me-auto gap-1">
+        <li class="nav-item">
+          <a class="nav-link {% if request.resolver_match.url_name == 'compare' %}active{% endif %}"
+             href="{% url 'compare' %}">Compare Shots</a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if request.resolver_match.url_name == 'training' %}active{% endif %}"
+             href="{% url 'training' %}">Train My Model</a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if request.resolver_match.url_name == 'score' %}active{% endif %}"
+             href="{% url 'score' %}">Score My Shot</a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if request.resolver_match.url_name == 'detect_shots' %}active{% endif %}"
+             href="{% url 'detect_shots' %}">Pose Inspector</a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if request.resolver_match.url_name == 'history' %}active{% endif %}"
+             href="{% url 'history' %}">History</a>
+        </li>
+      </ul>
+      <ul class="navbar-nav ms-auto align-items-center gap-2">
+        <li class="nav-item">
+          <span class="nav-link text-muted">{{ user.username }}</span>
+        </li>
+        <li class="nav-item">
+          <a class="btn btn-outline-secondary btn-sm" href="{% url 'logout' %}">Logout</a>
+        </li>
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+</nav>
+
+<div id="loadingOverlay" class="loading-overlay">
+  <div class="loading-spinner"></div>
+  <p class="mt-4 text-white fs-5">Processing video... this may take up to a minute</p>
+  <p class="text-muted">MediaPipe is extracting pose frames</p>
+</div>
+
+<div class="container-fluid px-4 mt-4" style="max-width: 1400px;">
+  {% if messages %}
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags }} alert-dismissible fade show">
+      {{ message }}
+      <button type="button" class="btn-close btn-close-white" data-bs-dismiss="alert"></button>
+    </div>
+    {% endfor %}
+  {% endif %}
+
+  {% block content %}{% endblock %}
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+{% block extra_js %}{% endblock %}
+</body>
+</html>

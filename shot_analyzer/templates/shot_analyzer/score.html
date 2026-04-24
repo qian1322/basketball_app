@@ -1,0 +1,102 @@
+{% extends 'shot_analyzer/base.html' %}
+{% block title %}Shot Quality{% endblock %}
+
+{% block content %}
+<h1 class="mb-1">Shot Quality</h1>
+<p class="text-muted mb-4">Upload a shot video and see how closely your mechanics match your own successful shots.</p>
+
+{% if not_trained %}
+  <div class="card text-center py-5">
+    <div class="card-body">
+      <div class="display-4 mb-3"></div>
+      <h4>No Trained Model Yet</h4>
+      <p class="text-muted">You need to train a personal model first.</p>
+      <a href="{% url 'training' %}" class="btn btn-primary">Go to Training →</a>
+    </div>
+  </div>
+{% else %}
+
+  {% if personal_model.is_trained %}
+  <div class="alert alert-success mb-4">
+    Model trained on <strong>{{ personal_model.n_samples }}</strong> samples
+    ({{ personal_model.n_made }} made / {{ personal_model.n_missed }} missed) &nbsp;·&nbsp;
+    Model type: <strong>{{ personal_model.model_type }}</strong>
+  </div>
+  {% endif %}
+
+  <div class="row g-4">
+    <div class="col-md-5">
+      <div class="card">
+        <div class="card-header"><h6 class="mb-0">Upload Shot</h6></div>
+        <div class="card-body">
+          <form method="post" enctype="multipart/form-data" id="scoreForm">
+            {% csrf_token %}
+            <div class="mb-3">
+              <label class="form-label">Shot Video</label>
+              <input type="file" name="video" class="form-control" accept="video/*" required>
+            </div>
+            <button type="submit" class="btn btn-primary w-100" id="scoreBtn">
+              Analyze Shot
+            </button>
+            <div class="form-text mt-2">Processing takes ~15-30 sec.</div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    {% if prediction %}
+    <div class="col-md-7">
+      <div class="card text-center">
+        <div class="card-header"><h6 class="mb-0">Result — {{ video_name }}</h6></div>
+        <div class="card-body py-4">
+
+          <div class="display-1 fw-bold mb-2
+            {% if prediction.score >= 75 %}score-color-a
+            {% elif prediction.score >= 55 %}score-color-b
+            {% elif prediction.score >= 35 %}score-color-c
+            {% else %}score-color-d{% endif %}">
+            {{ prediction.score }}
+          </div>
+          <p class="text-muted mb-4">Form Quality Score (out of 100)</p>
+
+          <div class="row g-3 justify-content-center mb-4">
+            <div class="col-5">
+              <div class="stat-box">
+                <div class="stat-value" style="color:#2ECC71;">{{ prediction.made_prob }}%</div>
+                <div class="stat-label">Matches your made-shot form</div>
+              </div>
+            </div>
+            <div class="col-5">
+              <div class="stat-box">
+                <div class="stat-value" style="color:#E74C3C;">{{ prediction.missed_prob }}%</div>
+                <div class="stat-label">Matches your missed-shot form</div>
+              </div>
+            </div>
+          </div>
+
+          <p class="text-muted small">
+            This score reflects how closely your mechanics match your own historical
+            <strong>made-shot patterns</strong> — not a prediction of whether this
+            specific shot went in.
+          </p>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+  </div>
+
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  const form = document.getElementById('scoreForm');
+  if (form) {
+    form.addEventListener('submit', function () {
+      document.getElementById('loadingOverlay').classList.add('active');
+      document.getElementById('scoreBtn').disabled = true;
+    });
+  }
+</script>
+{% endblock %}

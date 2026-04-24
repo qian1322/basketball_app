@@ -1,7 +1,7 @@
 """
 visualizer.py
 -------------
-Generate all visualization charts: angle curves, joint radar, skeleton frame animation.
+Generate all visualization charts: angle curves, joint radar chart, skeleton frame animation.
 """
 
 import cv2
@@ -9,30 +9,74 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.figure import Figure
+from scipy.signal import savgol_filter
 from typing import Dict, List, Optional, Tuple
 import io
 
 from core.pose_extractor import ShotSequence
+
+
+def _smooth_series(arr: np.ndarray) -> np.ndarray:
+    """Smooth a joint-angle time series with Savitzky-Golay to reduce pose-detection noise."""
+    filled = arr.copy()
+    nan_mask = np.isnan(filled)
+    if nan_mask.all():
+        return np.zeros_like(filled)
+    indices = np.arange(len(filled))
+    filled[nan_mask] = np.interp(indices[nan_mask], indices[~nan_mask], filled[~nan_mask])
+    n = len(filled)
+    if n < 5:
+        return filled
+    window = min(9, n if n % 2 == 1 else n - 1)
+    return savgol_filter(filled, window_length=window, polyorder=2)
+
+
+def _align_for_plot(ref: np.ndarray, user: np.ndarray):
+    """Time-align two smoothed series using cross-correlation, then trim to overlap.
+    Uses Z-normalized copies to find the lag, but returns original-scale values
+    so the chart still shows meaningful degree values."""
+    from scipy.signal import correlate
+
+    def z_norm(a):
+        std = np.std(a)
+        return (a - np.mean(a)) / std if std > 1e-6 else np.zeros_like(a)
+
+    ref_z  = z_norm(ref)
+    user_z = z_norm(user)
+
+    corr   = correlate(ref_z, user_z, mode='full')
+    lag    = int(np.argmax(corr)) - (len(user_z) - 1)
+    max_lag = int(min(len(ref), len(user)) * 0.30)
+    lag    = int(np.clip(lag, -max_lag, max_lag))
+
+    if lag > 0:
+        ref  = ref[lag:]
+    elif lag < 0:
+        user = user[-lag:]
+
+    min_len = min(len(ref), len(user))
+    return ref[:min_len], user[:min_len]
 from core.consistency_scorer import ConsistencyReport, JointScore
 
 
 # Color scheme
-COLOR_REF  = "#4A90D9"   # Blue = Reference
-COLOR_USER = "#E84855"   # Red = User
-COLOR_OK   = "#2ECC71"   # Green = Good
-COLOR_WARN = "#F39C12"   # Orange = Warning
-COLOR_BAD  = "#E74C3C"   # Red = Poor
+COLOR_REF  = "#4A90D9"   # blue  = reference
+COLOR_USER = "#E84855"   # red   = user
+COLOR_OK   = "#2ECC71"   # green = good
+COLOR_WARN = "#F39C12"   # orange = warning
+COLOR_BAD  = "#E74C3C"   # red   = bad
 
-JOINT_CN = {
-    "right_elbow":    "R. Elbow",
-    "left_elbow":     "L. Elbow",
-    "right_shoulder": "R. Shoulder",
-    "left_shoulder":  "L. Shoulder",
-    "right_knee":     "R. Knee",
-    "left_knee":      "L. Knee",
-    "right_hip":      "R. Hip",
-    "left_hip":       "L. Hip",
+JOINT_LABELS = {
+    "right_elbow":    "Right Elbow",
+    "left_elbow":     "Left Elbow",
+    "right_shoulder": "Right Shoulder",
+    "left_shoulder":  "Left Shoulder",
+    "right_knee":     "Right Knee",
+    "left_knee":      "Left Knee",
+    "right_hip":      "Right Hip",
+    "left_hip":       "Left Hip",
 }
+JOINT_CN = JOINT_LABELS  # backwards compat
 
 
 def _score_color(score: float) -> str:
@@ -44,7 +88,7 @@ def _score_color(score: float) -> str:
         return COLOR_BAD
 
 
-# ── 1. Angle Comparison Curves ───────────────────────────────────────────────────
+# ── 1. Angle comparison curves ───────────────────────────────────────────────
 
 def plot_angle_curves(
     ref: ShotSequence,
@@ -53,7 +97,7 @@ def plot_angle_curves(
     figsize: Tuple[int, int] = (12, 8),
 ) -> Figure:
     """
-    Plot reference vs user angle time curves.
+    Plot angle-over-time curves for reference vs user shot.
     """
     if joints is None:
         joints = ["right_elbow", "right_shoulder", "right_knee", "right_hip"]
@@ -66,18 +110,20 @@ def plot_angle_curves(
     fig.patch.set_facecolor("#1A1A2E")
 
     for ax, joint in zip(axes, joints):
-        ref_series  = ref.angle_series(joint)
-        user_series = user.angle_series(joint)
+        ref_series  = _smooth_series(ref.angle_series(joint))
+        user_series = _smooth_series(user.angle_series(joint))
 
-        ref_t  = np.linspace(0, 100, len(ref_series))
-        user_t = np.linspace(0, 100, len(user_series))
+        # Apply same cross-correlation alignment used in DTW scoring
+        ref_series, user_series = _align_for_plot(ref_series, user_series)
+
+        shared_t = np.linspace(0, 100, len(ref_series))
 
         ax.set_facecolor("#16213E")
-        ax.plot(ref_t,  ref_series,  color=COLOR_REF,  lw=2.0, label="Reference", alpha=0.9)
-        ax.plot(user_t, user_series, color=COLOR_USER, lw=2.0, label="Your Shot", alpha=0.9, linestyle="--")
-        ax.fill_between(ref_t, ref_series, alpha=0.1, color=COLOR_REF)
+        ax.plot(shared_t, ref_series,  color=COLOR_REF,  lw=2.0, label="Reference", alpha=0.9)
+        ax.plot(shared_t, user_series, color=COLOR_USER, lw=2.0, label="Your Shot",  alpha=0.9, linestyle="--")
+        ax.fill_between(shared_t, ref_series, alpha=0.1, color=COLOR_REF)
 
-        ax.set_ylabel(f"{JOINT_CN.get(joint, joint)}\nAngle (°)", color="white", fontsize=9)
+        ax.set_ylabel(f"{JOINT_LABELS.get(joint, joint)}\nAngle (°)", color="white", fontsize=9)
         ax.tick_params(colors="white", labelsize=8)
         ax.spines[:].set_color("#444")
         ax.grid(alpha=0.2, color="white")
@@ -85,18 +131,18 @@ def plot_angle_curves(
         if joint == joints[0]:
             ax.legend(loc="upper right", facecolor="#1A1A2E", labelcolor="white", fontsize=8)
 
-    axes[-1].set_xlabel("Motion Progress (%)", color="white", fontsize=9)
+    axes[-1].set_xlabel("Shot Progress (%)", color="white", fontsize=9)
     fig.suptitle("Joint Angle Comparison", color="white", fontsize=13, fontweight="bold", y=1.01)
     plt.tight_layout()
     return fig
 
 
-# ── 2. Joint Score Radar Chart ───────────────────────────────────────────────
+# ── 2. Joint score radar chart ────────────────────────────────────────────────
 
 def plot_radar(report: ConsistencyReport, figsize: Tuple[int, int] = (6, 6)) -> Figure:
     """Plot a radar chart of per-joint scores."""
     js_list = [js for js in report.joint_scores if js.weight > 0]
-    labels  = [JOINT_CN.get(js.joint, js.joint) for js in js_list]
+    labels  = [JOINT_LABELS.get(js.joint, js.joint) for js in js_list]
     scores  = [js.score for js in js_list]
 
     N = len(labels)
@@ -111,7 +157,7 @@ def plot_radar(report: ConsistencyReport, figsize: Tuple[int, int] = (6, 6)) -> 
     ax.plot(angles, scores_plot, color=COLOR_USER, lw=2)
     ax.fill(angles, scores_plot, color=COLOR_USER, alpha=0.25)
 
-    # Reference line (100 pts)
+    # Reference line (perfect score 100)
     ax.plot(angles, [100] * (N + 1), color=COLOR_REF, lw=1.5, linestyle="--", alpha=0.5)
 
     ax.set_xticks(angles[:-1])
@@ -122,11 +168,11 @@ def plot_radar(report: ConsistencyReport, figsize: Tuple[int, int] = (6, 6)) -> 
     ax.spines["polar"].set_color("#444")
     ax.grid(color="#444", alpha=0.5)
 
-    ax.set_title("Per-Joint Consistency", color="white", fontsize=12, fontweight="bold", pad=15)
+    ax.set_title("Joint Consistency", color="white", fontsize=12, fontweight="bold", pad=15)
     return fig
 
 
-# ── 3. Overall Score Card ───────────────────────────────────────────────────
+# ── 3. Overall score card ─────────────────────────────────────────────────────
 
 def plot_score_card(report: ConsistencyReport, figsize: Tuple[int, int] = (6, 4)) -> Figure:
     """Display overall score and grade in large text."""
@@ -143,18 +189,18 @@ def plot_score_card(report: ConsistencyReport, figsize: Tuple[int, int] = (6, 4)
     ax.text(0.5, 0.42, f"Grade {report.grade}", transform=ax.transAxes,
             ha="center", va="center", fontsize=24, color="white", alpha=0.85)
 
-    ax.text(0.5, 0.20, f"Most unstable joint: {JOINT_CN.get(report.most_inconsistent_joint, '')}  |  Worst phase: {report.most_inconsistent_phase}",
+    ax.text(0.5, 0.20, f"Most inconsistent joint: {JOINT_LABELS.get(report.most_inconsistent_joint, '')}",
             transform=ax.transAxes, ha="center", va="center", fontsize=11, color="#AAAAAA")
 
     return fig
 
 
-# ── 4. Joint Score Bar Chart ─────────────────────────────────────────────────────
+# ── 4. Joint score bar chart ──────────────────────────────────────────────────
 
 def plot_joint_bars(report: ConsistencyReport, figsize: Tuple[int, int] = (8, 4)) -> Figure:
     js_list = sorted([js for js in report.joint_scores if js.weight > 0],
                      key=lambda x: x.score, reverse=True)
-    labels = [JOINT_CN.get(js.joint, js.joint) for js in js_list]
+    labels = [JOINT_LABELS.get(js.joint, js.joint) for js in js_list]
     scores = [js.score for js in js_list]
     colors = [_score_color(s) for s in scores]
 
@@ -173,12 +219,12 @@ def plot_joint_bars(report: ConsistencyReport, figsize: Tuple[int, int] = (8, 4)
         ax.text(score + 1, bar.get_y() + bar.get_height() / 2,
                 f"{score:.0f}", va="center", color="white", fontsize=9)
 
-    ax.set_title("Per-Joint Scores", color="white", fontsize=12, fontweight="bold")
+    ax.set_title("Joint Scores", color="white", fontsize=12, fontweight="bold")
     plt.tight_layout()
     return fig
 
 
-# ── 5. Export Skeleton Comparison Video Frames (GIF) ──────────────────────
+# ── 5. Export skeleton comparison video frames (MP4) ─────────────────────────
 
 def export_skeleton_frames(
     ref: ShotSequence,
@@ -219,7 +265,6 @@ def export_skeleton_frames(
     return output_path
 
 
-# ── Utility: Figure → bytes (for Streamlit) ───────────────────────────────────
 
 def fig_to_bytes(fig: Figure) -> bytes:
     buf = io.BytesIO()
