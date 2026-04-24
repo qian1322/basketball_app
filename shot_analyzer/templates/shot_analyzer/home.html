@@ -32,7 +32,7 @@
   <div class="col-6 col-md-3">
     <div class="stat-box">
       {% if personal_model.is_trained %}
-        <div class="stat-value" style="color:#2ECC71;">✅</div>
+        <div class="stat-value" style="color:#2ECC71;">Ready</div>
         <div class="stat-label">Model ready</div>
       {% else %}
         <div class="stat-value text-muted">—</div>
@@ -47,7 +47,7 @@
   <div class="col-md-4">
     <div class="card h-100">
       <div class="card-body d-flex flex-column">
-        <h5>📹 Compare Shots</h5>
+        <h5>Compare Shots</h5>
         <p class="text-muted flex-grow-1">Upload a reference video and your own shot to get a DTW-based consistency score.</p>
         <a href="{% url 'compare' %}" class="btn btn-primary">Start Analysis</a>
       </div>
@@ -56,7 +56,7 @@
   <div class="col-md-4">
     <div class="card h-100">
       <div class="card-body d-flex flex-column">
-        <h5>🧠 Train My Model</h5>
+        <h5>Train My Model</h5>
         <p class="text-muted flex-grow-1">Upload your own made/missed shots to train a personalized scoring model.</p>
         <a href="{% url 'training' %}" class="btn btn-primary">Go to Training</a>
       </div>
@@ -65,7 +65,7 @@
   <div class="col-md-4">
     <div class="card h-100">
       <div class="card-body d-flex flex-column">
-        <h5>🎯 Score My Shot</h5>
+        <h5>Score My Shot</h5>
         <p class="text-muted flex-grow-1">Upload a new shot and let your trained model predict your likelihood of making it.</p>
         <a href="{% url 'score' %}" class="btn btn-primary {% if not personal_model.is_trained %}disabled{% endif %}">
           {% if personal_model.is_trained %}Score a Shot{% else %}Train First{% endif %}

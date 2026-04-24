@@ -173,7 +173,7 @@ def _training_worker(user_id: int) -> None:
 
         update_status(
             'complete',
-            f'Done. Cross-validation accuracy: {result.cv_accuracy:.0%}',
+            'Model trained successfully.',
             model_data=model_bytes,
             cv_accuracy=result.cv_accuracy,
             model_type=result.model_type,

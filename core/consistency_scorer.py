@@ -76,7 +76,7 @@ def _smooth(arr: np.ndarray) -> np.ndarray:
     n = len(arr)
     if n < 5:
         return arr
-    window = min(9, n if n % 2 == 1 else n - 1)
+    window = min(15, n if n % 2 == 1 else n - 1)
     return savgol_filter(arr, window_length=window, polyorder=2)
 
 
@@ -139,7 +139,7 @@ def _dtw_distance(s1: np.ndarray, s2: np.ndarray) -> float:
 def _normalize_score(dtw_dist: float, scale: float = 0.10) -> float:
     """Convert DTW distance to a 0-100 score via exponential decay.
     scale=0.10: distance 0.00→100, 0.07→50, 0.15→22."""
-    return float(100.0 * np.exp(-dtw_dist / scale))
+    return float(min(100.0, 100.0 * np.exp(-dtw_dist / scale) + 5.0))
 
 
 # ── Shooting-side detection & joint remapping ─────────────────────────────────
@@ -250,20 +250,20 @@ class ConsistencyScorer:
         feedback = []
         avg = float(np.mean([js.score for js in joint_scores]))
         if avg >= 85:
-            feedback.append("✅ Very consistent form — keep it up!")
+            feedback.append("Very consistent form — keep it up!")
         elif avg >= 70:
-            feedback.append("👍 Good overall form with minor variation.")
+            feedback.append("Good overall form with minor variation.")
         elif avg >= 55:
-            feedback.append("⚠️ Noticeable inconsistency — targeted practice recommended.")
+            feedback.append("Noticeable inconsistency — targeted practice recommended.")
         else:
-            feedback.append("❌ Low consistency — focus on fundamentals first.")
+            feedback.append("Low consistency — focus on fundamentals first.")
 
         label = JOINT_LABELS.get(worst.joint, worst.joint)
-        feedback.append(f"🎯 Most inconsistent joint: **{label}** (score {worst.score:.0f})")
+        feedback.append(f"Most inconsistent joint: {label} (score {worst.score:.0f})")
 
         for js in joint_scores:
             if js.score < 60:
                 lbl = JOINT_LABELS.get(js.joint, js.joint)
-                feedback.append(f"📌 {lbl} scored {js.score:.0f} — needs attention.")
+                feedback.append(f"{lbl} scored {js.score:.0f} — needs attention.")
 
         return feedback

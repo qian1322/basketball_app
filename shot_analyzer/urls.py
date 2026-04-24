@@ -16,5 +16,6 @@ urlpatterns = [
     path('score/',              views.score,               name='score'),
     path('detect/',             views.detect_shots,          name='detect_shots'),
     path('detect/process/',     views.process_frame_viewer,  name='detect_process'),
-    path('training/consistency/', views.consistency_check, name='consistency_check'),
+    path('training/consistency/preview/', views.consistency_preview, name='consistency_preview'),
+    path('training/consistency/',         views.consistency_check,   name='consistency_check'),
 ]

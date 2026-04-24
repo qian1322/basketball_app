@@ -254,8 +254,8 @@ def compare(request):
         user_end_pct   = float(request.POST.get('user_end_pct',  100))
         ref_start_pct  = float(request.POST.get('ref_start_pct',  0))
         ref_end_pct    = float(request.POST.get('ref_end_pct',   100))
-        # Slider sends integer 1–20; divide by 100 to get actual scale (0.01–0.20)
-        dtw_scale = int(request.POST.get('dtw_scale', 10)) / 100.0
+        # Slider 1=Lenient→scale 0.60, 20=Strict→scale 0.03; invert so high=strict
+        dtw_scale = (21 - int(request.POST.get('dtw_scale', 1))) / 33.0
 
         try:
             extractor = PoseExtractor()
@@ -565,9 +565,46 @@ def training_status_api(request):
 
 
 @login_required
+def consistency_preview(request):
+    """Step 1: save video to session, return thumbnail frames for trim preview."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+    if 'video' not in request.FILES:
+        return JsonResponse({'error': 'Video required.'}, status=400)
+
+    old_path = request.session.get('consistency_video_path')
+    if old_path and os.path.exists(old_path):
+        try:
+            os.unlink(old_path)
+        except Exception:
+            pass
+
+    video_path = _save_temp_video(request.FILES['video'])
+    request.session['consistency_video_path'] = video_path
+
+    cap = cv2.VideoCapture(video_path)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    n = 21
+    thumbs = []
+    for i in range(n):
+        frame_idx = int(i / (n - 1) * (total - 1))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
+        ret, frame = cap.read()
+        if ret:
+            h, w = frame.shape[:2]
+            thumb = cv2.resize(frame, (240, int(h * 240 / w)))
+            _, buf = cv2.imencode('.jpg', thumb, [cv2.IMWRITE_JPEG_QUALITY, 65])
+            thumbs.append(base64.b64encode(buf.tobytes()).decode())
+        else:
+            thumbs.append(None)
+    cap.release()
+
+    return JsonResponse({'frames': thumbs, 'total': total})
+
+
+@login_required
 def consistency_check(request):
-    """AJAX endpoint: upload a shot video, compare it against the user's personal
-    reference sequence (averaged from their made shots), and return a consistency score."""
+    """Step 2: run consistency scoring using the cached video + trim/weight/strictness params."""
     if request.method != 'POST':
         return JsonResponse({'error': 'POST required'}, status=405)
 
@@ -575,21 +612,41 @@ def consistency_check(request):
     if not personal_model.reference_sequence_json:
         return JsonResponse({'error': 'No personal reference yet. Train your model first.'}, status=400)
 
-    if 'video' not in request.FILES:
-        return JsonResponse({'error': 'Video file required.'}, status=400)
+    video_path = request.session.get('consistency_video_path')
+    if not video_path or not os.path.exists(video_path):
+        return JsonResponse({'error': 'Video not found. Please re-upload.'}, status=400)
 
-    video_path = _save_temp_video(request.FILES['video'])
+    start_pct = float(request.POST.get('start_pct', 0))
+    end_pct   = float(request.POST.get('end_pct',  100))
+    dtw_scale = (21 - int(request.POST.get('dtw_scale', 1))) / 33.0
+
+    raw_weights = {}
+    for joint in JOINT_LABELS:
+        val = request.POST.get(f'weight_{joint}')
+        if val is not None:
+            v = int(val)
+            if v > 0:
+                raw_weights[joint] = v
+    joint_weights = None
+    if raw_weights:
+        total_w = sum(raw_weights.values())
+        joint_weights = {j: v / total_w for j, v in raw_weights.items()}
+
     try:
         extractor = PoseExtractor()
-        user_seq = extractor.process_video(video_path, annotate=False, max_frames=300)
+        user_seq  = extractor.process_video(video_path, annotate=False, max_frames=300)
 
         if len(user_seq.frames) < 5:
             return JsonResponse({'error': 'Not enough pose frames detected. Make sure your full body is visible.'}, status=400)
 
-        ref_seq = _deserialize_template_sequence(personal_model.reference_sequence_json)
+        user_seq = _trim_sequence(user_seq, start_pct, end_pct)
 
-        scorer = ConsistencyScorer(dtw_scale=0.10)
-        report = scorer.compare(ref_seq, user_seq)
+        if len(user_seq.frames) < 5:
+            return JsonResponse({'error': 'Trimmed selection too short. Widen the range.'}, status=400)
+
+        ref_seq = _deserialize_template_sequence(personal_model.reference_sequence_json)
+        scorer  = ConsistencyScorer(joint_weights=joint_weights, dtw_scale=dtw_scale)
+        report  = scorer.compare(ref_seq, user_seq)
 
         return JsonResponse({
             'overall_score': report.overall_score,
@@ -605,11 +662,6 @@ def consistency_check(request):
 
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)
-    finally:
-        try:
-            os.unlink(video_path)
-        except Exception:
-            pass
 
 
 # ── Score ─────────────────────────────────────────────────────────────────────

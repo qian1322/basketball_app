@@ -101,12 +101,14 @@ class ShotDetector:
 
     def __init__(
         self,
-        min_knee_drop_deg: float = 15.0,   # minimum knee-bend depth to qualify as a shot
-        pre_shot_sec: float = 0.7,          # seconds to include before the knee valley
-        followthrough_sec: float = 0.8,     # seconds after wrist peak to include
-        min_between_shots_sec: float = 1.0, # minimum gap between two shot detections
-        min_shot_sec: float = 0.5,          # discard segments shorter than this
-        max_shot_sec: float = 5.0,          # discard segments longer than this
+        min_knee_drop_deg: float = 15.0,    # minimum knee-bend depth to qualify as a shot
+        pre_shot_sec: float = 0.9,           # seconds to include before the knee valley
+        followthrough_sec: float = 0.9,      # seconds after wrist peak to include
+        min_between_shots_sec: float = 1.0,  # minimum gap between two shot detections
+        min_shot_sec: float = 0.5,           # discard segments shorter than this
+        max_shot_sec: float = 5.0,           # discard segments longer than this
+        min_wrist_rise: float = 0.04,        # wrist must rise >= 4% of frame height after knee dip
+        min_elbow_extend_deg: float = 15.0,  # shooting elbow must extend >= 15 degrees after dip
     ):
         self.min_knee_drop_deg = min_knee_drop_deg
         self.pre_shot_sec = pre_shot_sec
@@ -114,6 +116,8 @@ class ShotDetector:
         self.min_between_shots_sec = min_between_shots_sec
         self.min_shot_sec = min_shot_sec
         self.max_shot_sec = max_shot_sec
+        self.min_wrist_rise = min_wrist_rise
+        self.min_elbow_extend_deg = min_elbow_extend_deg
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
@@ -142,17 +146,22 @@ class ShotDetector:
         if n < 10:
             return []
 
-        # Determine shooting side by whichever knee has more range of motion
+        # Choose shooting side by whichever knee has more range of motion
         right_std = np.nanstd(_fill_nan_1d(seq.angle_series("right_knee")))
         left_std  = np.nanstd(_fill_nan_1d(seq.angle_series("left_knee")))
-        knee_joint  = "right_knee"  if right_std >= left_std else "left_knee"
-        wrist_joint = "right_wrist" if knee_joint == "right_knee" else "left_wrist"
+        side = "right" if right_std >= left_std else "left"
+        knee_joint     = f"{side}_knee"
+        elbow_joint    = f"{side}_elbow"
+        wrist_joint    = f"{side}_wrist"
 
         knee_curve  = _smooth_1d(_fill_nan_1d(seq.angle_series(knee_joint)))
-        wrist_y     = _fill_nan_1d(np.array([
-            f.landmarks.get(wrist_joint, (0.5, 0.5, 0.0))[1]
+        elbow_curve = _smooth_1d(_fill_nan_1d(seq.angle_series(elbow_joint)))
+
+        # Use NaN for frames where the landmark was not detected (avoids 0.5 bias)
+        wrist_y = _smooth_1d(_fill_nan_1d(np.array([
+            f.landmarks[wrist_joint][1] if wrist_joint in f.landmarks else np.nan
             for f in seq.frames
-        ]))
+        ], dtype=float)))
 
         # Find knee valleys (negated so peaks become valleys)
         min_distance_frames = max(1, int(self.min_between_shots_sec * fps))
@@ -164,18 +173,29 @@ class ShotDetector:
 
         segments: List[ShotSegment] = []
         for valley_idx in valleys:
+            # Validation window: 1.8s after the knee dip (biologically realistic)
+            search_frames = min(n - valley_idx, int(1.8 * fps))
+            if search_frames < int(0.3 * fps):
+                continue
+            valley_end = valley_idx + search_frames
+
+            # Wrist must rise by at least min_wrist_rise (4% of frame height)
+            # Rising = y coordinate decreasing (y=0 is top in image space)
+            wrist_rise = wrist_y[valley_idx] - np.min(wrist_y[valley_idx:valley_end])
+            if wrist_rise < self.min_wrist_rise:
+                continue
+
+            # Shooting elbow must extend by at least min_elbow_extend_deg
+            elbow_extension = np.max(elbow_curve[valley_idx:valley_end]) - elbow_curve[valley_idx]
+            if elbow_extension < self.min_elbow_extend_deg:
+                continue
+
+            # Release frame = frame where wrist is at its highest point
+            peak_offset   = int(np.argmin(wrist_y[valley_idx:valley_end]))
+            release_frame = valley_idx + peak_offset
+
             pre_frames    = int(self.pre_shot_sec * fps)
             start_frame   = max(0, valley_idx - pre_frames)
-
-            # Search for the wrist peak (highest point = smallest Y in image coords)
-            search_limit  = min(n, valley_idx + int(3.0 * fps))
-            wrist_window  = wrist_y[valley_idx:search_limit]
-            if len(wrist_window) > 0:
-                peak_offset   = int(np.argmin(wrist_window))
-                release_frame = valley_idx + peak_offset
-            else:
-                release_frame = valley_idx + int(1.0 * fps)
-
             follow_frames = int(self.followthrough_sec * fps)
             end_frame     = min(n, release_frame + follow_frames)
 

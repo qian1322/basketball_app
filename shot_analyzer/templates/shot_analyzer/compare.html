@@ -18,10 +18,10 @@
       <!-- Player template tabs -->
       <div class="d-flex align-items-center gap-2 mb-3">
         <button class="btn btn-sm btn-primary" id="tabTemplates" onclick="switchTab('templates')">
-          ⭐ Player Templates
+          Player Templates
         </button>
         <button class="btn btn-sm btn-outline-secondary" id="tabCustom" onclick="switchTab('custom')">
-          📁 Upload Custom Reference
+          Upload Custom Reference
         </button>
       </div>
 
@@ -40,7 +40,7 @@
                    style="height:160px; object-fit:cover; object-position:top;">
               {% else %}
               <div class="d-flex align-items-center justify-content-center"
-                   style="height:160px; background:#16213E; font-size:4rem;">🏀</div>
+                   style="height:160px; background:#16213E; font-size:1rem; color:#555;">No Photo</div>
               {% endif %}
               <div class="card-body text-center py-2">
                 <div class="fw-bold">{{ t.name }}</div>
@@ -155,7 +155,7 @@
     <div class="row g-4 mb-4">
       <div class="col-12">
         <div class="card">
-          <div class="card-header"><h6 class="mb-0">🦴 Joint Weights</h6></div>
+          <div class="card-header"><h6 class="mb-0">Joint Weights</h6></div>
           <div class="card-body">
             <div class="row g-2">
               {% for joint, label in joint_labels.items %}
@@ -181,7 +181,7 @@
       <!-- Strictness -->
       <div class="col-12">
         <div class="card">
-          <div class="card-header"><h6 class="mb-0">🎯 Scoring Strictness</h6></div>
+          <div class="card-header"><h6 class="mb-0">Scoring Strictness</h6></div>
           <div class="card-body">
             <div class="row align-items-center g-3">
               <div class="col-md-8">
@@ -189,13 +189,13 @@
                   <span class="text-muted small" style="min-width:60px;">Lenient</span>
                   <input type="range" name="dtw_scale" id="dtw_scale_slider"
                          class="form-range flex-grow-1"
-                         min="1" max="20" step="1" value="10"
+                         min="1" max="20" step="1" value="1"
                          oninput="document.getElementById('dtw_scale_val').textContent = this.value">
                   <span class="text-muted small" style="min-width:60px; text-align:right;">Strict</span>
                 </div>
               </div>
               <div class="col-md-4">
-                <span class="text-warning small">Level: <strong id="dtw_scale_val">10</strong> / 20</span>
+                <span class="text-warning small">Level: <strong id="dtw_scale_val">1</strong> / 20</span>
               </div>
             </div>
             <div class="text-muted mt-2" style="font-size:0.75rem;">
@@ -207,7 +207,7 @@
     </div>
 
     <button type="submit" class="btn btn-primary btn-lg px-5" id="runBtn">
-      🚀 Run Analysis
+      Run Analysis
     </button>
     <span class="text-muted ms-3 small">MediaPipe processing takes ~30-60 seconds</span>
   </form>
